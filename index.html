@@ -3,22 +3,37 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Scratch Remix Tree - Fixed Logic</title>
+    <title>New Remix Tree - Unofficial</title>
     <script src="https://d3js.org/d3.v7.min.js"></script>
     <style>
         :root {
             --bg: #ffffff; --text: #333; --panel: rgba(255,255,255,0.95);
-            --primary: #4d97ff; --secondary: #ffab19; --border: #ddd;
+            --primary: #4d97ff; --secondary: #ffab19; --border: #ddd; --accent: #2ecc71;
         }
         [data-theme="dark"] {
             --bg: #121212; --text: #e0e0e0; --panel: rgba(30,30,30,0.95);
-            --primary: #3373cc; --secondary: #f39c12; --border: #333;
+            --primary: #3373cc; --secondary: #f39c12; --border: #333; --accent: #27ae60;
         }
         body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: 'Segoe UI', Tahoma, sans-serif; }
         
         #controls { position: absolute; top: 15px; left: 15px; z-index: 100; background: var(--panel); padding: 15px; border-radius: 12px; border: 1px solid var(--border); box-shadow: 0 4px 20px rgba(0,0,0,0.15); }
-        .btn { cursor: pointer; border: none; padding: 8px 16px; border-radius: 6px; background: var(--primary); color: white; font-weight: 600; margin: 4px 2px; transition: opacity 0.2s; }
-        .btn:hover { opacity: 0.8; }
+        
+        #credits { 
+            position: absolute; bottom: 15px; right: 15px; z-index: 100; 
+            background: var(--panel); padding: 10px; border-radius: 8px; 
+            border: 1px solid var(--border); font-size: 11px; max-width: 280px;
+            line-height: 1.4;
+        }
+        #credits a { color: var(--primary); text-decoration: none; font-weight: bold; }
+
+        .btn { cursor: pointer; border: none; padding: 8px 16px; border-radius: 6px; background: var(--primary); color: white; font-weight: 600; margin: 4px 2px; transition: all 0.2s; }
+        .btn:hover { opacity: 0.8; transform: translateY(-1px); }
+        .btn:active { transform: translateY(0); }
+        
+        /* Bouton Partager Animé */
+        #btn-share { background: var(--accent); display: inline-flex; align-items: center; gap: 5px; }
+        #btn-share.copied { background: #333; }
+
         input { padding: 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); width: 120px; }
 
         #popup {
@@ -31,11 +46,13 @@
         #overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.4); display: none; z-index: 999; backdrop-filter: blur(2px); }
 
         .link { fill: none; stroke: var(--primary); stroke-opacity: 0.3; stroke-width: 2px; pointer-events: none; }
-        .node circle { stroke: #fff; stroke-width: 2px; cursor: pointer; }
-        .node text { font-size: 11px; font-weight: 600; fill: var(--text); pointer-events: none; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
         
-        /* Indiquer si le noeud est exploré */
-        .explored { stroke: var(--secondary) !important; stroke-width: 4px !important; }
+        .node image { cursor: pointer; transition: transform 0.2s; }
+        .node image:hover { transform: scale(1.1); }
+        .node-border { fill: none; stroke-width: 3px; }
+        .explored { stroke: var(--secondary) !important; }
+
+        .node text { font-size: 11px; font-weight: 600; fill: var(--text); pointer-events: none; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
     </style>
 </head>
 <body>
@@ -50,8 +67,11 @@
 
 <div id="controls">
     <strong id="label-title">Remix Explorer</strong><br><br>
-    <input type="number" id="projectId" value="1230616495">
-    <button class="btn" onclick="initGraph()" id="btn-start">Load</button>
+    <div style="display: flex; gap: 5px; align-items: center; margin-bottom: 10px;">
+        <input type="number" id="projectId" value="1230616495">
+        <button class="btn" onclick="initGraph()" id="btn-start">Load</button>
+        <button class="btn" onclick="shareURL()" id="btn-share" title="Copy Share Link">🔗</button>
+    </div>
     <hr style="border:0; border-top:1px solid var(--border); margin:10px 0;">
     <select id="langSelect" onchange="changeLang(this.value)" style="padding:5px; border-radius:4px;">
         <option value="en">English</option>
@@ -62,14 +82,36 @@
     <button class="btn" onclick="toggleTheme()" id="btn-theme" style="background:none; color:var(--text); font-size:18px;">🌓</button>
 </div>
 
+<div id="credits">
+    <strong id="cred-title">Notes & Credits</strong><br>
+    <span id="cred-text">This site is not affiliated with the Scratch Team...</span>
+    <a href="https://github.com/Stormwindsky/New-Remix-Tree" target="_blank">GitHub</a>.
+</div>
+
 <svg id="canvas"></svg>
 
 <script>
     const i18n = {
-        en: { title: "Remix Tree", start: "Load", visit: "Project Page", open: "Expand Remixes", close: "Collapse Branch", confirm: "Visit original project?", close_ui: "Cancel" },
-        fr: { title: "Arbre de Remix", start: "Charger", visit: "Voir le projet", open: "Afficher les remix", close: "Fermer la branche", confirm: "Visiter le projet original ?", close_ui: "Annuler" },
-        es: { title: "Árbol de Remix", start: "Cargar", visit: "Ver proyecto", open: "Ver remixes", close: "Cerrar rama", confirm: "¿Visitar proyecto original?", close_ui: "Cancelar" },
-        "es-LA": { title: "Árbol de Remixes", start: "Cargar", visit: "Ver proyecto", open: "Mostrar remixes", close: "Cerrar rama", confirm: "¿Visitar proyecto original?", close_ui: "Cancelar" }
+        en: { 
+            title: "Remix Tree", start: "Load", visit: "Project Page", open: "Expand Remixes", close: "Collapse Branch", confirm: "Visit original project?", close_ui: "Cancel",
+            credTitle: "Notes & Credits", credText: "This site is not affiliated with the Scratch Team, the Scratch Foundation, or the TurboWarp team. Under MIT license. Source code on ",
+            copied: "Link copied!", share: "Share"
+        },
+        fr: { 
+            title: "Arbre de Remix", start: "Charger", visit: "Voir le projet", open: "Afficher les remix", close: "Fermer la branche", confirm: "Visiter le projet original ?", close_ui: "Annuler",
+            credTitle: "Notes & Crédits", credText: "Ce site n'est pas affilié à la Scratch Team, à la Scratch Foundation, ni à l'équipe de TurboWarp. Sous licence MIT. Code source sur ",
+            copied: "Lien copié !", share: "Partager"
+        },
+        es: { 
+            title: "Árbol de Remix", start: "Cargar", visit: "Ver proyecto", open: "Ver remixes", close: "Cerrar rama", confirm: "¿Visitar proyecto original?", close_ui: "Cancelar",
+            credTitle: "Notas y Créditos", credText: "Este sitio no está afiliado al Scratch Team, la Scratch Foundation, ni al equipo de TurboWarp. Bajo licencia MIT. Código fuente en ",
+            copied: "¡Enlace copiado!", share: "Compartir"
+        },
+        "es-LA": { 
+            title: "Árbol de Remixes", start: "Cargar", visit: "Ver proyecto", open: "Mostrar remixes", close: "Cerrar rama", confirm: "¿Visitar proyecto original?", close_ui: "Cancelar",
+            credTitle: "Notas y Créditos", credText: "Este sitio no está afiliado al Scratch Team, la Scratch Foundation, ni al equipo de TurboWarp. Bajo licencia MIT. Código fuente en ",
+            copied: "¡Link copiado!", share: "Compartir"
+        }
     };
 
     let currentLang = localStorage.getItem('lang') || 'en';
@@ -82,7 +124,25 @@
         document.getElementById('btn-start').innerText = t.start;
         document.getElementById('langSelect').value = currentLang;
         document.getElementById('btn-close-ui').innerText = t.close_ui;
+        document.getElementById('cred-title').innerText = t.credTitle;
+        document.getElementById('cred-text').innerText = t.credText;
+        document.getElementById('btn-share').title = t.share;
         document.documentElement.setAttribute('data-theme', theme);
+    }
+
+    function shareURL() {
+        const id = document.getElementById('projectId').value;
+        const url = `${window.location.origin}${window.location.pathname}?id=${id}`;
+        navigator.clipboard.writeText(url).then(() => {
+            const btn = document.getElementById('btn-share');
+            const originalIcon = btn.innerText;
+            btn.innerText = i18n[currentLang].copied;
+            btn.classList.add('copied');
+            setTimeout(() => {
+                btn.innerText = "🔗";
+                btn.classList.remove('copied');
+            }, 2000);
+        });
     }
 
     function changeLang(l) { currentLang = l; localStorage.setItem('lang', l); updateUI(); }
@@ -111,18 +171,17 @@
 
             data.forEach(item => {
                 const childId = String(item.id);
-                // Vérifier si le noeud existe déjà pour éviter les boucles
                 if (!nodes.find(n => n.id === childId)) {
                     nodes.push({
                         id: childId,
                         name: item.author.username,
+                        title: item.title,
                         type: 'remix',
                         explored: false,
                         x: parentNode.x + (Math.random() - 0.5) * 50,
                         y: parentNode.y + (Math.random() - 0.5) * 50
                     });
                 }
-                // Ajouter le lien seulement s'il n'existe pas
                 if (!links.find(l => l.source.id === parentNode.id && l.target.id === childId)) {
                     links.push({ source: parentNode.id, target: childId });
                 }
@@ -137,25 +196,32 @@
         if (simulation) simulation.stop();
 
         simulation = d3.forceSimulation(nodes)
-            .force("link", d3.forceLink(links).id(d => d.id).distance(100).strength(1))
-            .force("charge", d3.forceManyBody().strength(-500))
+            .force("link", d3.forceLink(links).id(d => d.id).distance(120).strength(1))
+            .force("charge", d3.forceManyBody().strength(-800))
             .force("center", d3.forceCenter(window.innerWidth / 2, window.innerHeight / 2))
-            .force("collision", d3.forceCollide().radius(40))
+            .force("collision", d3.forceCollide().radius(60))
             .on("tick", ticked);
 
         const l = container.selectAll(".link").data(links, d => `${d.source.id}-${d.target.id}`).join("path").attr("class", "link");
         const n = container.selectAll(".node").data(nodes, d => d.id).join("g").attr("class", "node")
             .call(d3.drag().on("start", dragstarted).on("drag", dragged).on("end", dragended));
 
-        n.selectAll("circle").remove();
-        n.append("circle")
-            .attr("r", d => d.type === 'root' ? 16 : 10)
-            .attr("fill", d => d.type === 'root' ? "#4d97ff" : "#ffab19")
-            .attr("class", d => d.explored ? "explored" : "")
+        n.selectAll("rect.node-border").remove();
+        n.append("rect")
+            .attr("class", d => "node-border " + (d.explored ? "explored" : ""))
+            .attr("x", -22).attr("y", -17).attr("width", 44).attr("height", 34).attr("rx", 4)
+            .attr("stroke", d => d.type === 'root' ? "#4d97ff" : "#ddd");
+
+        n.selectAll("image").remove();
+        const images = n.append("image")
+            .attr("xlink:href", d => `https://uploads.scratch.mit.edu/get_image/project/${d.id}_480x360.png`)
+            .attr("x", -20).attr("y", -15).attr("width", 40).attr("height", 30)
             .on("click", (e, d) => showPopup(d));
+            
+        images.append("title").text(d => d.type === 'root' ? "Original Project" : (d.title || d.name));
 
         n.selectAll("text").remove();
-        n.append("text").attr("dy", 28).attr("text-anchor", "middle").text(d => d.name);
+        n.append("text").attr("dy", 32).attr("text-anchor", "middle").text(d => d.name);
     }
 
     function ticked() {
@@ -177,7 +243,6 @@
             addBtn(t.visit, () => window.open(`https://scratch.mit.edu/projects/${d.id}`, '_blank'));
         } else {
             addBtn(t.visit, () => window.open(`https://scratch.mit.edu/projects/${d.id}`, '_blank'), "#666");
-            
             const isExpanded = links.some(l => l.source.id === d.id || (typeof l.source === 'object' && l.source.id === d.id));
             if (!isExpanded) {
                 addBtn(t.open, () => { loadRemixes(d); closePopup(); });
@@ -203,16 +268,12 @@
             links.forEach(l => {
                 const sId = typeof l.source === 'object' ? l.source.id : l.source;
                 const tId = typeof l.target === 'object' ? l.target.id : l.target;
-                if (sId === parentId) {
-                    childIds.add(tId);
-                    findChildren(tId);
-                }
+                if (sId === parentId) { childIds.add(tId); findChildren(tId); }
             });
         };
         findChildren(d.id);
         nodes = nodes.filter(n => !childIds.has(n.id));
         links = links.filter(l => {
-            const sId = typeof l.source === 'object' ? l.source.id : l.source;
             const tId = typeof l.target === 'object' ? l.target.id : l.target;
             return !childIds.has(tId);
         });
@@ -225,8 +286,16 @@
     function dragged(e, d) { d.fx = e.x; d.fy = e.y; }
     function dragended(e, d) { if (!e.active) simulation.alphaTarget(0); d.fx = null; d.fy = null; }
 
-    updateUI();
-    initGraph();
+    // Logique de chargement par URL (?id=...)
+    window.onload = () => {
+        updateUI();
+        const urlParams = new URLSearchParams(window.location.search);
+        const sharedId = urlParams.get('id');
+        if (sharedId) {
+            document.getElementById('projectId').value = sharedId;
+        }
+        initGraph();
+    };
 </script>
 </body>
 </html>
