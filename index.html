@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Scratch Remix Tree - Fixed Logic</title>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <style>
+        :root {
+            --bg: #ffffff; --text: #333; --panel: rgba(255,255,255,0.95);
+            --primary: #4d97ff; --secondary: #ffab19; --border: #ddd;
+        }
+        [data-theme="dark"] {
+            --bg: #121212; --text: #e0e0e0; --panel: rgba(30,30,30,0.95);
+            --primary: #3373cc; --secondary: #f39c12; --border: #333;
+        }
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: 'Segoe UI', Tahoma, sans-serif; }
+        
+        #controls { position: absolute; top: 15px; left: 15px; z-index: 100; background: var(--panel); padding: 15px; border-radius: 12px; border: 1px solid var(--border); box-shadow: 0 4px 20px rgba(0,0,0,0.15); }
+        .btn { cursor: pointer; border: none; padding: 8px 16px; border-radius: 6px; background: var(--primary); color: white; font-weight: 600; margin: 4px 2px; transition: opacity 0.2s; }
+        .btn:hover { opacity: 0.8; }
+        input { padding: 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); width: 120px; }
+
+        #popup {
+            position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%) scale(0);
+            background: var(--panel); border: 1px solid var(--primary); padding: 30px;
+            border-radius: 20px; z-index: 1000; box-shadow: 0 20px 50px rgba(0,0,0,0.3);
+            text-align: center; transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1); display: none; min-width: 250px;
+        }
+        #popup.active { display: block; transform: translate(-50%, -50%) scale(1); }
+        #overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.4); display: none; z-index: 999; backdrop-filter: blur(2px); }
+
+        .link { fill: none; stroke: var(--primary); stroke-opacity: 0.3; stroke-width: 2px; pointer-events: none; }
+        .node circle { stroke: #fff; stroke-width: 2px; cursor: pointer; }
+        .node text { font-size: 11px; font-weight: 600; fill: var(--text); pointer-events: none; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+        
+        /* Indiquer si le noeud est exploré */
+        .explored { stroke: var(--secondary) !important; stroke-width: 4px !important; }
+    </style>
+</head>
+<body>
+
+<div id="overlay" onclick="closePopup()"></div>
+<div id="popup">
+    <h3 id="pop-title">User</h3>
+    <div id="pop-content"></div>
+    <br>
+    <button class="btn" onclick="closePopup()" style="background:#666" id="btn-close-ui">Cancel</button>
+</div>
+
+<div id="controls">
+    <strong id="label-title">Remix Explorer</strong><br><br>
+    <input type="number" id="projectId" value="1230616495">
+    <button class="btn" onclick="initGraph()" id="btn-start">Load</button>
+    <hr style="border:0; border-top:1px solid var(--border); margin:10px 0;">
+    <select id="langSelect" onchange="changeLang(this.value)" style="padding:5px; border-radius:4px;">
+        <option value="en">English</option>
+        <option value="fr">Français</option>
+        <option value="es">Español (ES)</option>
+        <option value="es-LA">Español (LA)</option>
+    </select>
+    <button class="btn" onclick="toggleTheme()" id="btn-theme" style="background:none; color:var(--text); font-size:18px;">🌓</button>
+</div>
+
+<svg id="canvas"></svg>
+
+<script>
+    const i18n = {
+        en: { title: "Remix Tree", start: "Load", visit: "Project Page", open: "Expand Remixes", close: "Collapse Branch", confirm: "Visit original project?", close_ui: "Cancel" },
+        fr: { title: "Arbre de Remix", start: "Charger", visit: "Voir le projet", open: "Afficher les remix", close: "Fermer la branche", confirm: "Visiter le projet original ?", close_ui: "Annuler" },
+        es: { title: "Árbol de Remix", start: "Cargar", visit: "Ver proyecto", open: "Ver remixes", close: "Cerrar rama", confirm: "¿Visitar proyecto original?", close_ui: "Cancelar" },
+        "es-LA": { title: "Árbol de Remixes", start: "Cargar", visit: "Ver proyecto", open: "Mostrar remixes", close: "Cerrar rama", confirm: "¿Visitar proyecto original?", close_ui: "Cancelar" }
+    };
+
+    let currentLang = localStorage.getItem('lang') || 'en';
+    let theme = localStorage.getItem('theme') || 'light';
+    const proxy = "https://corsproxy.io/?";
+
+    function updateUI() {
+        const t = i18n[currentLang];
+        document.getElementById('label-title').innerText = t.title;
+        document.getElementById('btn-start').innerText = t.start;
+        document.getElementById('langSelect').value = currentLang;
+        document.getElementById('btn-close-ui').innerText = t.close_ui;
+        document.documentElement.setAttribute('data-theme', theme);
+    }
+
+    function changeLang(l) { currentLang = l; localStorage.setItem('lang', l); updateUI(); }
+    function toggleTheme() { theme = (theme === 'light' ? 'dark' : 'light'); localStorage.setItem('theme', theme); updateUI(); }
+
+    const svg = d3.select("#canvas").attr("width", window.innerWidth).attr("height", window.innerHeight);
+    const container = svg.append("g");
+    const zoom = d3.zoom().scaleExtent([0.1, 3]).on("zoom", (e) => container.attr("transform", e.transform));
+    svg.call(zoom);
+
+    let nodes = [], links = [], simulation;
+
+    async function initGraph() {
+        const rootId = document.getElementById('projectId').value;
+        nodes = [{ id: String(rootId), name: "Original", type: 'root', x: window.innerWidth/2, y: window.innerHeight/2, explored: false }];
+        links = [];
+        updateSimulation();
+        loadRemixes(nodes[0]); 
+    }
+
+    async function loadRemixes(parentNode) {
+        try {
+            const url = `https://api.scratch.mit.edu/projects/${parentNode.id}/remixes`;
+            const resp = await fetch(proxy + encodeURIComponent(url));
+            const data = await resp.json();
+
+            data.forEach(item => {
+                const childId = String(item.id);
+                // Vérifier si le noeud existe déjà pour éviter les boucles
+                if (!nodes.find(n => n.id === childId)) {
+                    nodes.push({
+                        id: childId,
+                        name: item.author.username,
+                        type: 'remix',
+                        explored: false,
+                        x: parentNode.x + (Math.random() - 0.5) * 50,
+                        y: parentNode.y + (Math.random() - 0.5) * 50
+                    });
+                }
+                // Ajouter le lien seulement s'il n'existe pas
+                if (!links.find(l => l.source.id === parentNode.id && l.target.id === childId)) {
+                    links.push({ source: parentNode.id, target: childId });
+                }
+            });
+
+            parentNode.explored = true;
+            updateSimulation();
+        } catch (e) { console.error("API Error:", e); }
+    }
+
+    function updateSimulation() {
+        if (simulation) simulation.stop();
+
+        simulation = d3.forceSimulation(nodes)
+            .force("link", d3.forceLink(links).id(d => d.id).distance(100).strength(1))
+            .force("charge", d3.forceManyBody().strength(-500))
+            .force("center", d3.forceCenter(window.innerWidth / 2, window.innerHeight / 2))
+            .force("collision", d3.forceCollide().radius(40))
+            .on("tick", ticked);
+
+        const l = container.selectAll(".link").data(links, d => `${d.source.id}-${d.target.id}`).join("path").attr("class", "link");
+        const n = container.selectAll(".node").data(nodes, d => d.id).join("g").attr("class", "node")
+            .call(d3.drag().on("start", dragstarted).on("drag", dragged).on("end", dragended));
+
+        n.selectAll("circle").remove();
+        n.append("circle")
+            .attr("r", d => d.type === 'root' ? 16 : 10)
+            .attr("fill", d => d.type === 'root' ? "#4d97ff" : "#ffab19")
+            .attr("class", d => d.explored ? "explored" : "")
+            .on("click", (e, d) => showPopup(d));
+
+        n.selectAll("text").remove();
+        n.append("text").attr("dy", 28).attr("text-anchor", "middle").text(d => d.name);
+    }
+
+    function ticked() {
+        container.selectAll(".link").attr("d", d => {
+            const dx = d.target.x - d.source.x, dy = d.target.y - d.source.y, dr = Math.sqrt(dx*dx + dy*dy) * 1.5;
+            return `M${d.source.x},${d.source.y}A${dr},${dr} 0 0,1 ${d.target.x},${d.target.y}`;
+        });
+        container.selectAll(".node").attr("transform", d => `translate(${d.x},${d.y})`);
+    }
+
+    function showPopup(d) {
+        const t = i18n[currentLang];
+        document.getElementById('pop-title').innerText = d.name;
+        const content = document.getElementById('pop-content');
+        content.innerHTML = "";
+
+        if (d.type === 'root') {
+            content.innerText = t.confirm;
+            addBtn(t.visit, () => window.open(`https://scratch.mit.edu/projects/${d.id}`, '_blank'));
+        } else {
+            addBtn(t.visit, () => window.open(`https://scratch.mit.edu/projects/${d.id}`, '_blank'), "#666");
+            
+            const isExpanded = links.some(l => l.source.id === d.id || (typeof l.source === 'object' && l.source.id === d.id));
+            if (!isExpanded) {
+                addBtn(t.open, () => { loadRemixes(d); closePopup(); });
+            } else {
+                addBtn(t.close, () => { collapse(d); closePopup(); }, "#ff4d4d");
+            }
+        }
+        document.getElementById('overlay').style.display = "block";
+        document.getElementById('popup').classList.add('active');
+    }
+
+    function addBtn(txt, fn, color) {
+        const b = document.createElement('button');
+        b.className = "btn"; b.innerText = txt;
+        if(color) b.style.background = color;
+        b.onclick = fn;
+        document.getElementById('pop-content').appendChild(b);
+    }
+
+    function collapse(d) {
+        const childIds = new Set();
+        const findChildren = (parentId) => {
+            links.forEach(l => {
+                const sId = typeof l.source === 'object' ? l.source.id : l.source;
+                const tId = typeof l.target === 'object' ? l.target.id : l.target;
+                if (sId === parentId) {
+                    childIds.add(tId);
+                    findChildren(tId);
+                }
+            });
+        };
+        findChildren(d.id);
+        nodes = nodes.filter(n => !childIds.has(n.id));
+        links = links.filter(l => {
+            const sId = typeof l.source === 'object' ? l.source.id : l.source;
+            const tId = typeof l.target === 'object' ? l.target.id : l.target;
+            return !childIds.has(tId);
+        });
+        d.explored = false;
+        updateSimulation();
+    }
+
+    function closePopup() { document.getElementById('popup').classList.remove('active'); document.getElementById('overlay').style.display = "none"; }
+    function dragstarted(e, d) { if (!e.active) simulation.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; }
+    function dragged(e, d) { d.fx = e.x; d.fy = e.y; }
+    function dragended(e, d) { if (!e.active) simulation.alphaTarget(0); d.fx = null; d.fy = null; }
+
+    updateUI();
+    initGraph();
+</script>
+</body>
+</html>
