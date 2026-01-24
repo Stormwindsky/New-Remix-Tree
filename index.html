@@ -30,7 +30,6 @@
         .btn:hover { opacity: 0.8; transform: translateY(-1px); }
         .btn:active { transform: translateY(0); }
         
-        /* Bouton Partager Animé */
         #btn-share { background: var(--accent); display: inline-flex; align-items: center; gap: 5px; }
         #btn-share.copied { background: #333; }
 
@@ -53,6 +52,8 @@
         .explored { stroke: var(--secondary) !important; }
 
         .node text { font-size: 11px; font-weight: 600; fill: var(--text); pointer-events: none; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+        
+        .pagination-info { font-size: 12px; margin: 10px 0; color: var(--secondary); font-weight: bold; }
     </style>
 </head>
 <body>
@@ -60,6 +61,7 @@
 <div id="overlay" onclick="closePopup()"></div>
 <div id="popup">
     <h3 id="pop-title">User</h3>
+    <div id="pagination-status" class="pagination-info"></div>
     <div id="pop-content"></div>
     <br>
     <button class="btn" onclick="closePopup()" style="background:#666" id="btn-close-ui">Cancel</button>
@@ -95,28 +97,29 @@
         en: { 
             title: "Remix Tree", start: "Load", visit: "Project Page", open: "Expand Remixes", close: "Collapse Branch", confirm: "Visit original project?", close_ui: "Cancel",
             credTitle: "Notes & Credits", credText: "This site is not affiliated with the Scratch Team, the Scratch Foundation, or the TurboWarp team. Under MIT license. Source code on ",
-            copied: "Link copied!", share: "Share"
+            copied: "Link copied!", share: "Share", next: "Next Page", prev: "Prev Page", page: "Page"
         },
         fr: { 
             title: "Arbre de Remix", start: "Charger", visit: "Voir le projet", open: "Afficher les remix", close: "Fermer la branche", confirm: "Visiter le projet original ?", close_ui: "Annuler",
             credTitle: "Notes & Crédits", credText: "Ce site n'est pas affilié à la Scratch Team, à la Scratch Foundation, ni à l'équipe de TurboWarp. Sous licence MIT. Code source sur ",
-            copied: "Lien copié !", share: "Partager"
+            copied: "Lien copié !", share: "Partager", next: "Page Suivante", prev: "Page Précédente", page: "Page"
         },
         es: { 
             title: "Árbol de Remix", start: "Cargar", visit: "Ver proyecto", open: "Ver remixes", close: "Cerrar rama", confirm: "¿Visitar proyecto original?", close_ui: "Cancelar",
             credTitle: "Notas y Créditos", credText: "Este sitio no está afiliado al Scratch Team, la Scratch Foundation, ni al equipo de TurboWarp. Bajo licencia MIT. Código fuente en ",
-            copied: "¡Enlace copiado!", share: "Compartir"
+            copied: "¡Enlace copié!", share: "Compartir", next: "Siguiente", prev: "Anterior", page: "Página"
         },
         "es-LA": { 
             title: "Árbol de Remixes", start: "Cargar", visit: "Ver proyecto", open: "Mostrar remixes", close: "Cerrar rama", confirm: "¿Visitar proyecto original?", close_ui: "Cancelar",
-            credTitle: "Notas y Créditos", credText: "Este sitio no está afiliado al Scratch Team, la Scratch Foundation, ni al equipo de TurboWarp. Bajo licencia MIT. Código fuente en ",
-            copied: "¡Link copiado!", share: "Compartir"
+            credTitle: "Notes & Créditos", credText: "Este sitio no está afiliado al Scratch Team, la Scratch Foundation, ni al equipo de TurboWarp. Bajo licencia MIT. Código fuente en ",
+            copied: "¡Link copiado!", share: "Compartir", next: "Siguiente", prev: "Anterior", page: "Página"
         }
     };
 
     let currentLang = localStorage.getItem('lang') || 'en';
     let theme = localStorage.getItem('theme') || 'light';
     const proxy = "https://corsproxy.io/?";
+    const LIMIT = 20;
 
     function updateUI() {
         const t = i18n[currentLang];
@@ -135,7 +138,6 @@
         const url = `${window.location.origin}${window.location.pathname}?id=${id}`;
         navigator.clipboard.writeText(url).then(() => {
             const btn = document.getElementById('btn-share');
-            const originalIcon = btn.innerText;
             btn.innerText = i18n[currentLang].copied;
             btn.classList.add('copied');
             setTimeout(() => {
@@ -143,6 +145,8 @@
                 btn.classList.remove('copied');
             }, 2000);
         });
+        // Update URL in browser without reload
+        window.history.pushState({}, '', `?id=${id}`);
     }
 
     function changeLang(l) { currentLang = l; localStorage.setItem('lang', l); updateUI(); }
@@ -157,15 +161,15 @@
 
     async function initGraph() {
         const rootId = document.getElementById('projectId').value;
-        nodes = [{ id: String(rootId), name: "Original", type: 'root', x: window.innerWidth/2, y: window.innerHeight/2, explored: false }];
+        nodes = [{ id: String(rootId), name: "Original", type: 'root', x: window.innerWidth/2, y: window.innerHeight/2, explored: false, offset: 0, hasMore: true }];
         links = [];
         updateSimulation();
         loadRemixes(nodes[0]); 
     }
 
-    async function loadRemixes(parentNode) {
+    async function loadRemixes(parentNode, offset = 0) {
         try {
-            const url = `https://api.scratch.mit.edu/projects/${parentNode.id}/remixes`;
+            const url = `https://api.scratch.mit.edu/projects/${parentNode.id}/remixes?limit=${LIMIT}&offset=${offset}`;
             const resp = await fetch(proxy + encodeURIComponent(url));
             const data = await resp.json();
 
@@ -178,16 +182,20 @@
                         title: item.title,
                         type: 'remix',
                         explored: false,
-                        x: parentNode.x + (Math.random() - 0.5) * 50,
-                        y: parentNode.y + (Math.random() - 0.5) * 50
+                        offset: 0,
+                        hasMore: true,
+                        x: parentNode.x + (Math.random() - 0.5) * 100,
+                        y: parentNode.y + (Math.random() - 0.5) * 100
                     });
                 }
-                if (!links.find(l => l.source.id === parentNode.id && l.target.id === childId)) {
+                if (!links.find(l => (l.source.id || l.source) === parentNode.id && (l.target.id || l.target) === childId)) {
                     links.push({ source: parentNode.id, target: childId });
                 }
             });
 
             parentNode.explored = true;
+            parentNode.offset = offset;
+            parentNode.hasMore = data.length === LIMIT;
             updateSimulation();
         } catch (e) { console.error("API Error:", e); }
     }
@@ -196,13 +204,13 @@
         if (simulation) simulation.stop();
 
         simulation = d3.forceSimulation(nodes)
-            .force("link", d3.forceLink(links).id(d => d.id).distance(120).strength(1))
-            .force("charge", d3.forceManyBody().strength(-800))
+            .force("link", d3.forceLink(links).id(d => d.id).distance(120).strength(0.5))
+            .force("charge", d3.forceManyBody().strength(-1000))
             .force("center", d3.forceCenter(window.innerWidth / 2, window.innerHeight / 2))
-            .force("collision", d3.forceCollide().radius(60))
+            .force("collision", d3.forceCollide().radius(70))
             .on("tick", ticked);
 
-        const l = container.selectAll(".link").data(links, d => `${d.source.id}-${d.target.id}`).join("path").attr("class", "link");
+        const l = container.selectAll(".link").data(links, d => `${d.source.id || d.source}-${d.target.id || d.target}`).join("path").attr("class", "link");
         const n = container.selectAll(".node").data(nodes, d => d.id).join("g").attr("class", "node")
             .call(d3.drag().on("start", dragstarted).on("drag", dragged).on("end", dragended));
 
@@ -213,12 +221,10 @@
             .attr("stroke", d => d.type === 'root' ? "#4d97ff" : "#ddd");
 
         n.selectAll("image").remove();
-        const images = n.append("image")
+        n.append("image")
             .attr("xlink:href", d => `https://uploads.scratch.mit.edu/get_image/project/${d.id}_480x360.png`)
             .attr("x", -20).attr("y", -15).attr("width", 40).attr("height", 30)
             .on("click", (e, d) => showPopup(d));
-            
-        images.append("title").text(d => d.type === 'root' ? "Original Project" : (d.title || d.name));
 
         n.selectAll("text").remove();
         n.append("text").attr("dy", 32).attr("text-anchor", "middle").text(d => d.name);
@@ -235,31 +241,51 @@
     function showPopup(d) {
         const t = i18n[currentLang];
         document.getElementById('pop-title').innerText = d.name;
+        document.getElementById('pagination-status').innerText = `${t.page}: ${(d.offset / LIMIT) + 1}`;
         const content = document.getElementById('pop-content');
         content.innerHTML = "";
 
-        if (d.type === 'root') {
-            content.innerText = t.confirm;
-            addBtn(t.visit, () => window.open(`https://scratch.mit.edu/projects/${d.id}`, '_blank'));
+        // Button: Visit
+        addBtn(t.visit, () => window.open(`https://scratch.mit.edu/projects/${d.id}`, '_blank'), (d.type === 'root' ? "#4d97ff" : "#666"));
+
+        const isExpanded = links.some(l => (l.source.id || l.source) === d.id);
+
+        if (!isExpanded) {
+            addBtn(t.open, () => { loadRemixes(d, 0); closePopup(); });
         } else {
-            addBtn(t.visit, () => window.open(`https://scratch.mit.edu/projects/${d.id}`, '_blank'), "#666");
-            const isExpanded = links.some(l => l.source.id === d.id || (typeof l.source === 'object' && l.source.id === d.id));
-            if (!isExpanded) {
-                addBtn(t.open, () => { loadRemixes(d); closePopup(); });
-            } else {
-                addBtn(t.close, () => { collapse(d); closePopup(); }, "#ff4d4d");
+            // Button: Collapse
+            addBtn(t.close, () => { collapse(d); closePopup(); }, "#ff4d4d");
+            
+            // Pagination buttons
+            const navDiv = document.createElement('div');
+            navDiv.style.marginTop = "10px";
+            content.appendChild(navDiv);
+
+            if (d.offset > 0) {
+                addBtn(t.prev, () => { changePage(d, -LIMIT); }, "#ffab19", navDiv);
+            }
+            if (d.hasMore) {
+                addBtn(t.next, () => { changePage(d, LIMIT); }, "#ffab19", navDiv);
             }
         }
+
         document.getElementById('overlay').style.display = "block";
         document.getElementById('popup').classList.add('active');
     }
 
-    function addBtn(txt, fn, color) {
+    function changePage(d, delta) {
+        const newOffset = Math.max(0, d.offset + delta);
+        collapse(d);
+        loadRemixes(d, newOffset);
+        closePopup();
+    }
+
+    function addBtn(txt, fn, color, containerElement) {
         const b = document.createElement('button');
         b.className = "btn"; b.innerText = txt;
         if(color) b.style.background = color;
         b.onclick = fn;
-        document.getElementById('pop-content').appendChild(b);
+        (containerElement || document.getElementById('pop-content')).appendChild(b);
     }
 
     function collapse(d) {
@@ -286,7 +312,6 @@
     function dragged(e, d) { d.fx = e.x; d.fy = e.y; }
     function dragended(e, d) { if (!e.active) simulation.alphaTarget(0); d.fx = null; d.fy = null; }
 
-    // Logique de chargement par URL (?id=...)
     window.onload = () => {
         updateUI();
         const urlParams = new URLSearchParams(window.location.search);
