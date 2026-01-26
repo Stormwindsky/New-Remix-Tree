@@ -111,7 +111,7 @@
         },
         "es-LA": { 
             title: "Árbol de Remixes", start: "Cargar", visit: "Ver proyecto", open: "Mostrar remixes", close: "Cerrar rama", confirm: "¿Visitar proyecto original?", close_ui: "Cancelar",
-            credTitle: "Notes & Créditos", credText: "Este sitio no está afiliado al Scratch Team, la Scratch Foundation, ni al equipo de TurboWarp. Bajo licencia MIT. Código fuente en ",
+            credTitle: "Notes & Créditos", credText: "Este sitio no está afiliado al Scratch Team, la Scratch Foundation, ni al equipo de TurboWarp. Bajo licence MIT. Código fuente en ",
             copied: "¡Link copiado!", share: "Compartir", next: "Siguiente", prev: "Anterior", page: "Página"
         }
     };
@@ -135,7 +135,12 @@
 
     function shareURL() {
         const id = document.getElementById('projectId').value;
-        const url = `${window.location.origin}${window.location.pathname}?id=${id}`;
+        // On récupère l'offset du noeud racine s'il existe pour inclure la page dans l'URL
+        const rootNode = nodes.find(n => n.type === 'root');
+        const pageNum = rootNode ? (rootNode.offset / LIMIT) + 1 : 1;
+        
+        const url = `${window.location.origin}${window.location.pathname}?id=${id}&page=${pageNum}`;
+        
         navigator.clipboard.writeText(url).then(() => {
             const btn = document.getElementById('btn-share');
             btn.innerText = i18n[currentLang].copied;
@@ -145,8 +150,7 @@
                 btn.classList.remove('copied');
             }, 2000);
         });
-        // Update URL in browser without reload
-        window.history.pushState({}, '', `?id=${id}`);
+        window.history.pushState({}, '', `?id=${id}&page=${pageNum}`);
     }
 
     function changeLang(l) { currentLang = l; localStorage.setItem('lang', l); updateUI(); }
@@ -161,10 +165,15 @@
 
     async function initGraph() {
         const rootId = document.getElementById('projectId').value;
-        nodes = [{ id: String(rootId), name: "Original", type: 'root', x: window.innerWidth/2, y: window.innerHeight/2, explored: false, offset: 0, hasMore: true }];
+        const urlParams = new URLSearchParams(window.location.search);
+        // On récupère la page depuis l'URL, sinon 1 par défaut
+        const initialPage = parseInt(urlParams.get('page')) || 1;
+        const initialOffset = (initialPage - 1) * LIMIT;
+
+        nodes = [{ id: String(rootId), name: "Original", type: 'root', x: window.innerWidth/2, y: window.innerHeight/2, explored: false, offset: initialOffset, hasMore: true }];
         links = [];
         updateSimulation();
-        loadRemixes(nodes[0]); 
+        loadRemixes(nodes[0], initialOffset); 
     }
 
     async function loadRemixes(parentNode, offset = 0) {
@@ -196,6 +205,14 @@
             parentNode.explored = true;
             parentNode.offset = offset;
             parentNode.hasMore = data.length === LIMIT;
+
+            // Si c'est le noeud racine, on met à jour l'URL pour refléter la page actuelle
+            if (parentNode.type === 'root') {
+                const pageNum = (offset / LIMIT) + 1;
+                const id = document.getElementById('projectId').value;
+                window.history.pushState({}, '', `?id=${id}&page=${pageNum}`);
+            }
+
             updateSimulation();
         } catch (e) { console.error("API Error:", e); }
     }
@@ -245,7 +262,6 @@
         const content = document.getElementById('pop-content');
         content.innerHTML = "";
 
-        // Button: Visit
         addBtn(t.visit, () => window.open(`https://scratch.mit.edu/projects/${d.id}`, '_blank'), (d.type === 'root' ? "#4d97ff" : "#666"));
 
         const isExpanded = links.some(l => (l.source.id || l.source) === d.id);
@@ -253,10 +269,8 @@
         if (!isExpanded) {
             addBtn(t.open, () => { loadRemixes(d, 0); closePopup(); });
         } else {
-            // Button: Collapse
             addBtn(t.close, () => { collapse(d); closePopup(); }, "#ff4d4d");
             
-            // Pagination buttons
             const navDiv = document.createElement('div');
             navDiv.style.marginTop = "10px";
             content.appendChild(navDiv);
